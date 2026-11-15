@@ -104,6 +104,8 @@ pub fn main(init: std.process.Init) !void {
                     if (key == c.SDLK_SPACE) {
                         const current = paused.load(AtomicOrder.unordered);
                         paused.store(!current, AtomicOrder.monotonic);
+                    } else if (key == c.SDLK_BACKSLASH) {
+                        screen.toggleDebug();
                     } else if (mapKey(key)) |button| {
                         nes.controller.setButton(button, true);
                     }

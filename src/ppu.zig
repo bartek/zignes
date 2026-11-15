@@ -56,6 +56,18 @@ fn resetVertical(v: *VramAddr, t: VramAddr) void {
     v.nametable = (v.nametable & 0b01) | (t.nametable & 0b10);
 }
 
+// RegWrite is a single CPU write to a PPU register. Logged for the debug pane.
+pub const RegWrite = struct {
+    frame: u64 = 0,
+    scanline: u16 = 0,
+    cycle: u16 = 0,
+    reg: u8 = 0, // 0-7, i.e. $2000 + reg
+    latch: u1 = 0, // w before the write. 0 = first write, 1 = second ($2005/$2006)
+    val: u8 = 0,
+};
+
+pub const reg_write_log_len = 32;
+
 pub const PPU = struct {
     ppu_ctrl: PPUCTRL = .{},
     ppu_mask: PPUMask = .{},
@@ -101,6 +113,27 @@ pub const PPU = struct {
     cycle: u16 = 0,
     scanline: u16 = 0,
     nmi_triggered: bool = false,
+
+    // Debug info for the debug pane in screen.zig. The main thread reads these while the
+    // emulation thread writes them, so a value may be torn. That's fine for display.
+    frame: u64 = 0, // incremented at the start of every vblank
+    // Ring buffer of recent register writes. Newest entry is at
+    // (reg_write_count - 1) % reg_write_log_len
+    reg_write_log: [reg_write_log_len]RegWrite = [_]RegWrite{.{}} ** reg_write_log_len,
+    reg_write_count: usize = 0,
+
+    // logRegWrite records a register write, with where the PPU was when it happened.
+    fn logRegWrite(self: *PPU, addr: u16, val: u8) void {
+        self.reg_write_log[self.reg_write_count % reg_write_log_len] = .{
+            .frame = self.frame,
+            .scanline = self.scanline,
+            .cycle = self.cycle,
+            .reg = @intCast(addr),
+            .latch = self.w,
+            .val = val,
+        };
+        self.reg_write_count += 1;
+    }
 
     // read a byte from PPU memory
     fn ppuRead(self: *PPU, addr: u16) u8 {
@@ -188,6 +221,10 @@ pub const PPU = struct {
     pub fn writeRegister(self: *PPU, addr: u16, val: u8) void {
         std.debug.assert(addr >= 0 and addr <= 8);
 
+        // Skip $2004/$2007 (OAMDATA/PPUDATA). Games write those in bulk, which would push
+        // the interesting ctrl/mask/scroll/addr writes out of the log.
+        if (addr != 4 and addr != 7) self.logRegWrite(addr, val);
+
         switch (addr) {
             0 => { // PPUCTRL
                 const was_nmi_off = self.ppu_ctrl.nmi_enable == 0;
@@ -257,6 +294,7 @@ pub const PPU = struct {
 
             // Called at the start of vblank (scanline 241, dot 1)
             if (self.scanline == 241) {
+                self.frame += 1;
                 self.ppu_status.vblank_started = 1;
                 if (self.ppu_ctrl.nmi_enable == 1) {
                     self.nmi_triggered = true;
@@ -436,7 +474,7 @@ pub const PPU = struct {
 
 // 2C02 PPU system palette: maps 6-bit NES color index to RGB.
 // ref: https://www.nesdev.org/wiki/PPU_palettes
-const nes_palette = [64][3]u8{
+pub const nes_palette = [64][3]u8{
     .{ 0x62, 0x62, 0x62 }, .{ 0x00, 0x2E, 0x98 }, .{ 0x15, 0x14, 0xA5 }, .{ 0x35, 0x00, 0x93 },
     .{ 0x4C, 0x00, 0x72 }, .{ 0x56, 0x00, 0x3E }, .{ 0x52, 0x05, 0x00 }, .{ 0x3F, 0x18, 0x00 },
     .{ 0x22, 0x2B, 0x00 }, .{ 0x05, 0x39, 0x00 }, .{ 0x00, 0x3C, 0x00 }, .{ 0x00, 0x35, 0x22 },
