@@ -1,5 +1,7 @@
 # zignes
 
+![Mega Man running in zignes](assets/megaman.png)
+
 ## Native (SDL)
 
     zig build run -- <path-to-rom>
