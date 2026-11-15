@@ -49,13 +49,6 @@ fn resetHorizontal(v: *VramAddr, t: VramAddr) void {
     v.nametable = (v.nametable & 0b10) | (t.nametable & 0b01);
 }
 
-fn resetVertical(v: *VramAddr, t: VramAddr) void {
-    v.coarse_y = t.coarse_y;
-    v.fine_y = t.fine_y;
-    // preserve horizontal (& 0b01) and copy vertical (0b10)
-    v.nametable = (v.nametable & 0b01) | (t.nametable & 0b10);
-}
-
 // RegWrite is a single CPU write to a PPU register. Logged for the debug pane.
 pub const RegWrite = struct {
     frame: u64 = 0,
@@ -336,14 +329,13 @@ pub const PPU = struct {
 
         if (self.cart.chr_rom.len == 0) return;
 
-        var v = self.v; // local snapshot to not stomp on emulation thread
+        // snapshot so we can walk v across the screen without changing PPU's t
+        var v = self.t;
 
         const bg_table: u16 = @as(u16, self.ppu_ctrl.background_pattern) * 0x1000;
 
-        resetVertical(&v, self.t);
-
         for (0..240) |screen_y| {
-            for (0..32) |screen_x| {
+            for (0..33) |screen_x| {
                 // nametable address. PPU memory map has four nametables starting at
                 // 0x2000. 0x400 is 1024, which is the size of each nametable. So 0x200 +
                 // nametable * 0x400 gets us the base address of nametable 0, 1, 2, or 3.
@@ -384,7 +376,13 @@ pub const PPU = struct {
                     const bit1 = (high_byte >> shift) & 1;
                     const color_val: u8 = (bit1 << 1) | bit0;
 
-                    const pixel_x = screen_x * 8 + col;
+                    // Fine x shifts the whole row left by x pixels (0-7) which can push a
+                    // pixel off either edge of screen. Math it out signed and skip
+                    // anything outside 0-255
+                    // ref: https://www.nesdev.org/wiki/PPU_scrolling
+                    const shifted_x = @as(i32, @intCast(screen_x * 8 + col)) - self.x;
+                    if (shifted_x < 0 or shifted_x >= 256) continue;
+                    const pixel_x: usize = @intCast(shifted_x);
                     const offset = (screen_y * 256 + pixel_x) * 4;
 
                     // We must record the opacity of the background bit, so we can use as
