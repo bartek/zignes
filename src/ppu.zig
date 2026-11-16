@@ -308,8 +308,26 @@ pub const PPU = struct {
     pub fn render(self: *PPU, buffer: []u8) void {
         if (self.cart.chr_rom.len == 0) return;
 
-        self.renderBackground(buffer);
-        self.renderSprites(buffer);
+        self.fillBackdrop(buffer);
+        if (self.ppu_mask.show_background == 1) self.renderBackground(buffer);
+        if (self.ppu_mask.show_sprites == 1) self.renderSprites(buffer);
+    }
+
+    // fillBackdrop paints every pixel with the backdrop colour ($3F00). Background and
+    // sprites draw over the backdrop. the backdrop colour is the single colour shown
+    // behind both the background and sprites, wherever both layers are transparent.
+    // ref: https://www.nesdev.org/wiki/PPU_palettes#Backdrop_color
+    fn fillBackdrop(self: *PPU, buffer: []u8) void {
+        const rgb = nes_palette[self.palette[0] & 0x3f];
+        for (0..buffer.len / 4) |i| {
+            buffer[i * 4 ..][0..4].* = .{ rgb[0], rgb[1], rgb[2], 0xFF };
+        }
+
+        // bg_opaque is how renderSprites knows where the background is opaque. If
+        // switched off, it means "behind background" sprites must show. Without this
+        // reset, bg_opaque will keep the previous frame's value and sprites may be hidden
+        // behind tiles that aren't being drawn.
+        @memset(&self.bg_opaque, false);
     }
 
     // reads the 32x30 tile grid from the active nametable, looks up CHR-ROM pattern
@@ -325,8 +343,6 @@ pub const PPU = struct {
     // Each tile is 8x8 pixels, coarse_y tells us which tile row we're on. fine_y tells us
     // which pixel row within that tile (0-7)
     fn renderBackground(self: *PPU, buffer: []u8) void {
-        @memset(buffer, 0);
-
         if (self.cart.chr_rom.len == 0) return;
 
         // snapshot so we can walk v across the screen without changing PPU's t
@@ -383,6 +399,10 @@ pub const PPU = struct {
                     const shifted_x = @as(i32, @intCast(screen_x * 8 + col)) - self.x;
                     if (shifted_x < 0 or shifted_x >= 256) continue;
                     const pixel_x: usize = @intCast(shifted_x);
+
+                    // PPUMask bit 1 clear hides the background in the leftmost 8 pixels.
+                    if (pixel_x < 8 and self.ppu_mask.show_background_left == 0) continue;
+
                     const offset = (screen_y * 256 + pixel_x) * 4;
 
                     // We must record the opacity of the background bit, so we can use as
@@ -446,7 +466,10 @@ pub const PPU = struct {
                 for (0..8) |col| {
                     const pixel_x = x + col;
                     const pixel_y = y + row;
+                    // off screen check
                     if (pixel_x >= 256 or pixel_y >= 240) continue;
+                    // PPUMask bit 2 clear hides sprites in the leftmost 8 pixels
+                    if (pixel_x < 8 and self.ppu_mask.show_sprites_left == 0) continue;
 
                     // Extract 2-bit colour value for pixel.
                     const shift: u3 = @intCast(if (flip_h) col else 7 - col);
