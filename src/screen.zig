@@ -6,6 +6,7 @@ const c = @cImport({
 });
 
 const NES = @import("nes.zig").NES;
+const FrameBuffer = @import("framebuffer.zig").FrameBuffer;
 const ppu_mod = @import("ppu.zig");
 const PPU = ppu_mod.PPU;
 const VramAddr = ppu_mod.VramAddr;
@@ -193,7 +194,7 @@ pub const Screen = struct {
     }
 
     // Render the PPU buffer to the screen
-    pub fn render(self: *Screen, nes: *NES) !void {
+    pub fn render(self: *Screen, nes: *NES, fb: *FrameBuffer, io: std.Io) !void {
         const start = c.SDL_GetPerformanceCounter();
         // Grab the emulated frame we're about to show, before drawing it. Used for stats
         const frame = nes.ppu.frame;
@@ -201,7 +202,7 @@ pub const Screen = struct {
         _ = c.SDL_SetRenderDrawColor(self.renderer, 0, 0, 0, 255);
         _ = c.SDL_RenderClear(self.renderer);
 
-        try self.renderGameArea(&nes.ppu);
+        self.renderGameArea(fb, io);
         if (self.debug_visible) try self.renderDebugArea(nes);
 
         c.SDL_RenderPresent(self.renderer);
@@ -212,20 +213,17 @@ pub const Screen = struct {
         self.stats.record(frame, ms);
     }
 
-    fn renderGameArea(self: *Screen, ppu: *PPU) !void {
-        const allocator = std.heap.page_allocator;
-        const buffer = try allocator.alloc(u8, 256 * 240 * 4);
-        defer allocator.free(buffer);
-
-        ppu.render(buffer);
-
-        // Update texture with pixel data
+    fn renderGameArea(self: *Screen, fb: *FrameBuffer, io: std.Io) void {
+        // Copy latest finished frame into texture. Locked to ensure emulator thread can't
+        // draw the next frame into pixels halfway through copy
+        fb.mutex.lockUncancelable(io);
         var pixels: [*]u8 = undefined;
         var pitch: i32 = undefined;
         if (c.SDL_LockTexture(self.texture, null, @ptrCast(&pixels), &pitch) == 0) {
-            @memcpy(pixels[0 .. 256 * 240 * 4], buffer);
+            @memcpy(pixels[0..fb.pixels.len], &fb.pixels);
             c.SDL_UnlockTexture(self.texture);
         }
+        fb.mutex.unlock(io);
 
         // Render texture scaled up to fill the game area
         var rect: c.SDL_Rect = .{ .x = 0, .y = 0, .w = game_w, .h = game_h };

@@ -4,6 +4,7 @@ const AtomicOrder = std.builtin.AtomicOrder;
 const Allocator = std.mem.Allocator;
 
 const NES = @import("nes.zig").NES;
+const FrameBuffer = @import("framebuffer.zig").FrameBuffer;
 const Screen = @import("screen.zig").Screen;
 const Button = @import("controller.zig").Button;
 const timing = @import("timing.zig");
@@ -15,10 +16,13 @@ const c = @cImport({
 });
 const sample_rate = @import("apu.zig").sample_rate;
 
+// run_thread is the emulator thread.
 fn run_thread(
+    io: std.Io,
     done: *Atomic.Value(bool),
     paused: *Atomic.Value(bool),
     nes: *NES,
+    frame_buffer: *FrameBuffer,
     audio_device: c.SDL_AudioDeviceID,
 ) void {
     // cycles per frame / cycles per second = seconds per frame; * 1000 for milliseconds.
@@ -32,6 +36,12 @@ fn run_thread(
 
         const frame_done = nes.tick();
         if (frame_done) {
+            // Game hasn't start changing things for next draw, so draw it locked,
+            // ensuring main thread (SDL) isn't copying pixels while being written to.
+            frame_buffer.mutex.lockUncancelable(io);
+            nes.ppu.render(&frame_buffer.pixels);
+            frame_buffer.mutex.unlock(io);
+
             const samples = nes.apu.takeSample();
 
             // negative number reponse means no audio. nothing we can do for the time
@@ -79,13 +89,16 @@ pub fn main(init: std.process.Init) !void {
 
     c.SDL_PauseAudioDevice(audio_dev, 0); // devices start paused, 0 = play
 
+    var fb: FrameBuffer = .{};
     var done = Atomic.Value(bool).init(false);
     var paused = Atomic.Value(bool).init(false);
 
     const thread_nes = try std.Thread.spawn(.{}, run_thread, .{
+        init.io,
         &done,
         &paused,
         &nes,
+        &fb,
         audio_dev,
     });
 
@@ -120,7 +133,7 @@ pub fn main(init: std.process.Init) !void {
             }
         }
 
-        try screen.render(&nes);
+        try screen.render(&nes, &fb, init.io);
         c.SDL_Delay(10);
     }
 
