@@ -2,6 +2,19 @@ const Cartridge = @import("cartridge.zig").Cartridge;
 
 pub const Mirroring = enum { horizontal, vertical };
 
+// Mapper notes
+//
+// The bus routes mapper reads to be between $8000 and $FFFFF
+//
+// Every mapper read follows a pattern, each Bank section on nesdev gives us the values to
+// plug in:
+//
+// index = bank_number * bank_size + (addr - window_start)
+//
+// Every time the PPU reads graphics ($0000-$1FFFF) it goes through cart.chrRead, which
+// sends to Mapper.chrRead
+//
+
 // https://www.nesdev.org/wiki/UxROM
 //
 // Mapper 2. Two 16kb PRG windows in CPU address space:
@@ -12,19 +25,27 @@ pub const Mirroring = enum { horizontal, vertical };
 // CHR-RAM; mirroring is fixed by solder pad config (same as NROM)
 pub const UxROM = struct {
     prg_bank: u8 = 0,
-    bank_size: usize = 16 * 1024,
+
+    // Each bank is 16KB
+    const prg_bank_size = 16 * 1024;
 
     pub fn cpuRead(self: UxROM, cart: *const Cartridge, addr: u16) u8 {
-        const num_banks = cart.prg_rom.len / self.bank_size;
+        const num_banks = cart.prg_rom.len / prg_bank_size;
 
-        // $8000-$BFFF = switchable bank, $C000-$FFFF = last bank
-        const bank: usize = if (addr < 0xC000) self.prg_bank else num_banks - 1;
-        const offset = (addr - 0x8000) & 0x3FFF; // offset within the 16kb window
-        return cart.prg_rom[bank * self.bank_size + offset];
+        // $8000-$BFFF = switchable bank, selected by prg_bank
+        // 17KB switchable PRG rom bank
+        if (addr < 0xC000) {
+            const bank: usize = self.prg_bank;
+            return cart.prg_rom[bank * prg_bank_size + (addr - 0x8000)];
+        }
+
+        // $C000-$FFFF 16KB PRG ROM bank, fixed to the last bank
+        const bank = num_banks - 1;
+        return cart.prg_rom[bank * prg_bank_size + (addr - 0xC000)];
     }
 
     pub fn cpuWrite(self: *UxROM, cart: *const Cartridge, _: u16, val: u8) void {
-        const num_banks = cart.prg_rom.len / self.bank_size;
+        const num_banks = cart.prg_rom.len / prg_bank_size;
         self.prg_bank = @intCast(val % num_banks);
     }
 
@@ -62,6 +83,72 @@ pub const NROM = struct {
     }
 };
 
+// CNROM https://www.nesdev.org/wiki/CNROM
+pub const CNROM = struct {
+    // CNROM is a discrete-logic circuit board providing up to four 8KB banks of CHR-ROM.
+    //
+    // chr_bank controls which 8KB bank the PPU sees. This is the 4-bit-latch mentioned in
+    // docs.
+    chr_bank: u8 = 0,
+
+    // Each bank is 8KB in size.
+    const chr_bank_size = 8 * 1024;
+
+    pub fn cpuRead(_: CNROM, cart: *const Cartridge, addr: u16) u8 {
+        // CPU 8000-FFFF: 32 KiB unbanked PRG-ROM.
+        // addr - 0x8000 to turn CPU address into the position inside the chip.
+        // % mirrors 16KB boards into both halves of the window.
+        return cart.prg_rom[(addr - 0x8000) % cart.prg_rom.len];
+    }
+
+    pub fn cpuWrite(self: *CNROM, cart: *const Cartridge, _: u16, val: u8) void {
+        // Regular mapper bank select. States "responds to writes to CPU $8000-$FFFF
+        // This tells us that bus will call cart.cpuWrite, which will end up in
+        // {mapper}.cpuWrite.
+        //
+        // Now we break down the diagram
+        //
+        // A~[1... .... .... ....] → ignore the address
+        //
+        // A~ is the address but, and D~ is the data bus. Here, A~ will show 1 or 0, and .
+        // means to ignore. In this slice, bit 15 has to be 1, and bit 15 = 1 is exactly
+        // $8000-$FFFF
+        //
+        // Then, D~[..DC ..BA] -> bits 0-1 of the byte are the bank
+        // bit: 7  6  5  4  3  2  1  0
+        //      .  .  D  C  .  .  B  A
+        //
+        // B and A are labelled CHR A14..A13 (8 KiB bank) in diagram
+        // C and D labelled security diodes.
+        // dots unused just like in A~
+        //
+        // B and A are what dictate which bank is read. Bank number is B A read together,
+        // which is 11 in binary, which is then 3.
+        //
+        // diagram:   .  .  D  C   .  .  B  A
+        // mask:      0  0  0  0   0  0  1  1   =  0000 0011  =  0x03
+        //
+        // The bank number has to fit. Game may write $02 or $03, but the cartridge may
+        // only have banks 0 and 1. On the real board, the extra bits aren't wired to
+        // anything so they have no effect. % num_banks does the same thing, wrapping the
+        // number into 0 or 1
+        const num_banks = cart.chr_rom.len / chr_bank_size;
+        self.chr_bank = @intCast(val % num_banks);
+    }
+
+    pub fn chrRead(self: CNROM, cart: *const Cartridge, addr: u13) u8 {
+        // chr_bank is set by cpuWrite. Picks which 8kb slice of chr_rom the PPU sees.
+        const bank: usize = self.chr_bank;
+        // Window begins at 0, so addr is already the offset inside the bank, no need to
+        // offset again.
+        return cart.chr_rom[bank * chr_bank_size + addr];
+    }
+
+    pub fn chrWrite(_: *CNROM, _: *Cartridge, _: u13, _: u8) void {
+        // CNROM uses CHR-ROM (read-only). Writes are no-op
+    }
+};
+
 // The NES was deliberately cheap (1983 hardware, designed to lose to home computers on
 // price). So, Nintendo offloaded the "make this game bigger" problem onto the cartridge:
 // if you want more ROM, put login on your cart that fakes a larger memory space by
@@ -74,11 +161,13 @@ pub const NROM = struct {
 pub const Mapper = union(enum) {
     nrom: NROM,
     uxrom: UxROM,
+    cnrom: CNROM,
 
     pub fn init(mapper_number: u8) !Mapper {
         return switch (mapper_number) {
             0 => .{ .nrom = .{} },
             2 => .{ .uxrom = .{} },
+            3 => .{ .cnrom = .{} },
             else => error.UnsupportedMapper,
         };
     }
