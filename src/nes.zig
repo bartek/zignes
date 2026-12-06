@@ -66,7 +66,7 @@ pub const NES = struct {
         return false;
     }
 
-    pub fn deinit(self: *NES) void {
-        self.cart.deinit();
+    pub fn deinit(self: *NES, allocator: Allocator) void {
+        self.cart.deinit(allocator);
     }
 };

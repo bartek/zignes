@@ -68,7 +68,7 @@ pub fn main(init: std.process.Init) !void {
 
     var nes: NES = undefined;
     try nes.loadROMFromFile(allocator, init.io, rom_path);
-    defer nes.deinit();
+    defer nes.deinit(allocator);
 
     var screen = try Screen.init();
     defer screen.deinit();

@@ -1,4 +1,6 @@
+const std = @import("std");
 const Cartridge = @import("cartridge.zig").Cartridge;
+const T = std.testing;
 
 pub const Mirroring = enum { horizontal, vertical };
 
@@ -13,7 +15,7 @@ pub const Mirroring = enum { horizontal, vertical };
 //
 // Every time the PPU reads graphics ($0000-$1FFFF) it goes through cart.chrRead, which
 // sends to Mapper.chrRead
-//
+// ---
 
 // https://www.nesdev.org/wiki/UxROM
 //
@@ -172,3 +174,36 @@ pub const Mapper = union(enum) {
         };
     }
 };
+
+// Builds a Cartridge from memory
+fn testCart(prg_rom: []const u8, chr_rom: []u8, mapper: Mapper) Cartridge {
+    return .{
+        .header = .{ .prg_rom_size = 0, .chr_rom_size = 0 },
+        .prg_rom = prg_rom,
+        .chr_rom = chr_rom,
+        .mapper = mapper,
+    };
+}
+
+// Writes bank number n into every byte of buf
+fn fillBanks(buf: []u8, bank_size: usize) void {
+    for (buf, 0..) |*b, i| b.* = @intCast(i / bank_size);
+}
+
+// CNROM has one register, this plays a role in bank selection. When the CPU writes to
+// $8000-$FFFF, the value is the number of the bank
+test "CNROM write to $8000-$FFFF" {
+    var prg = [_]u8{0} ** (32 * 1024);
+    var chr: [32 * 1024]u8 = undefined;
+    fillBanks(&chr, 8 * 1024);
+
+    var cart = testCart(&prg, &chr, .{ .cnrom = .{} });
+
+    // Game selects bank 2, e.g. before drawing its title screen. Any write between
+    // $8000-$FFFF is fine here for testing purposes.
+    cart.cpuWrite(0x8000, 2);
+
+    // First and last bytes of PPU window should both come from bank 2
+    try T.expectEqual(2, cart.chrRead(0x0000));
+    try T.expectEqual(2, cart.chrRead(0x1FFF));
+}

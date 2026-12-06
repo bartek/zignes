@@ -98,7 +98,6 @@ pub const Cartridge = struct {
     prg_rom: []const u8,
     chr_rom: []u8,
     mapper: Mapper,
-    allocator: Allocator,
 
     pub fn loadFromFile(allocator: Allocator, io: std.Io, path: []const u8) !Cartridge {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 * 1024 * 1024));
@@ -154,7 +153,6 @@ pub const Cartridge = struct {
             @as(u8, header.flags_6.lower_mapper_nibble);
 
         return .{
-            .allocator = allocator,
             .header = header,
             .prg_rom = prg_rom_buf,
             .chr_rom = chr_buf,
@@ -189,9 +187,9 @@ pub const Cartridge = struct {
         return if (self.header.flags_6.mirroring_is_vertical) .vertical else .horizontal;
     }
 
-    pub fn deinit(self: *Cartridge) void {
-        self.allocator.free(self.prg_rom);
-        self.allocator.free(self.chr_rom);
+    pub fn deinit(self: *Cartridge, allocator: Allocator) void {
+        allocator.free(self.prg_rom);
+        allocator.free(self.chr_rom);
     }
 };
 
@@ -199,5 +197,5 @@ const T = std.testing;
 
 test "Cartridge load and verify header" {
     var cart = try Cartridge.loadFromFile(T.allocator, T.io, "roms/donkeykong.nes");
-    defer cart.deinit();
+    defer cart.deinit(T.allocator);
 }
