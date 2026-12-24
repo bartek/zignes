@@ -4,7 +4,7 @@ const T = std.testing;
 
 pub const Mirroring = enum { horizontal, vertical };
 
-// Mapper notes
+// Mapper:
 //
 // The bus routes mapper reads to be between $8000 and $FFFFF
 //
@@ -15,7 +15,184 @@ pub const Mirroring = enum { horizontal, vertical };
 //
 // Every time the PPU reads graphics ($0000-$1FFFF) it goes through cart.chrRead, which
 // sends to Mapper.chrRead
+//
+// Identifying Mapper for ROM:
+//
+// To identify what mapper a game uses, we can inspect the ROM
+//
+// xxd -l 16 game.nes
+//
+// Obtains the 16-byte iNES header. The mapper is split across two bytes:
+//
+// Byte 6, upper nibble: the low 4 bits of the mapper number
+// Byte 7, upper nibble: the high 4 bits of the mapper number
+//
+// Example (output from xxd clipped):
+//
+// 00000000: 4e45 531a 0800 1200 .....
+//
+// Here byte 6 = 0x12 and byte 7 = 0x00 so
+//
+//  byte7           byte6
+// (0x00 & 0xF0) | (0x12 >> 4) = 0x00 | 0x01 = 1 -> MMC1
+//
 // ---
+
+pub const MMC1 = struct {
+    // Control, internal $8000-$9FFF
+    const Control = packed struct(u5) {
+        // nametable arrangement
+        mirroring: u2 = 0,
+        // prg-rom bank mode ("all versions of the MMC1 seem to reliably power on in the
+        // last bank")
+        prg_mode: u2 = 3,
+        chr_bank_mode: bool = false,
+    };
+
+    // serial shift register collects the 5 incoming bits
+    shift: u8 = 0,
+    // how many bits have been collected so far
+    count: u3 = 0,
+
+    // Registers. Each is defined as 4bit0, meaning it's 5 bits wide (bits 4 down to 0).
+    // "Internal" means the CPU can't address these registers directly, they are only
+    // filled through the 5-write sequence.
+    control: Control = .{},
+    chr_bank_0: u8 = 0, // $A000-$BFFF
+    chr_bank_1: u8 = 1, // $C000-$DFFF
+    prg_bank: u8 = 0, // $E000-$FFFF
+
+    // Bank sizes, from the wiki's "Banks" section:
+    //   CPU $8000-$BFFF: 16 KiB PRG-ROM bank
+    //   PPU $0000-$0FFF:  4 KiB CHR bank
+    const prg_bank_size = 16 * 1024; // 0x4000
+    const chr_bank_size = 4 * 1024; // 0x1000
+
+    // Offset masks: a window of N bytes has offsets 0..N-1, so mask = N - 1.
+    // Only valid because sizes are powers of two (one bit set), so N - 1 is all ones
+    // below it:
+    //   0x4000 = 0100 0000 0000 0000  ->  0x3FFF = 0011 1111 1111 1111 (low 14 bits)
+    //   0x1000 = 0001 0000 0000 0000  ->  0x0FFF = 0000 1111 1111 1111 (low 12 bits)
+    const prg_offset_mask = prg_bank_size - 1;
+    const chr_offset_mask = chr_bank_size - 1;
+
+    comptime {
+        std.debug.assert(std.math.isPowerOfTwo(prg_bank_size));
+        std.debug.assert(std.math.isPowerOfTwo(chr_bank_size));
+    }
+
+    pub fn cpuRead(self: MMC1, cart: *const Cartridge, addr: u16) u8 {
+        const num_banks = cart.prg_rom.len / prg_bank_size;
+
+        // Which 16KB window is the address in? Dividing by the window size counts how
+        // many whole windows we are past $8000:
+        // $8000-$BFFF -> window 0
+        // $C000-$FFFF -> window 1
+        const window: u8 = @intCast((addr - 0x8000) / prg_bank_size);
+
+        // Which bank is in that window? This is set by the PP bits of Control
+        var bank: usize = 0;
+        switch (self.control.prg_mode) {
+            // 32KB mode: low bit ignored, the even bank goes at $8000 and the next one
+            // at $C000
+            0, 1 => {
+                bank = (self.prg_bank & 0x0E) + window;
+            },
+            // $8000 fixed to the first bank, $C000 switchable
+            2 => {
+                if (window == 0) {
+                    bank = 0;
+                } else {
+                    bank = self.prg_bank;
+                }
+            },
+            // $8000 switchable, $C000 fixed to the last bank (like UxROM)
+            3 => {
+                if (window == 0) {
+                    bank = self.prg_bank;
+                } else {
+                    bank = num_banks - 1;
+                }
+            },
+        }
+
+        // Offset inside the 16KB window (low 14 bits). Same as addr - window_start for
+        // either window
+        const offset: usize = addr & prg_offset_mask;
+
+        // % wraps bank numbers the cart doesn't have
+        return cart.prg_rom[(bank % num_banks) * prg_bank_size + offset];
+    }
+
+    pub fn cpuWrite(self: *MMC1, _: *const Cartridge, addr: u16, val: u8) void {
+        // writing a value with bit 7 set ($80 through $FF) to any address in $8000-$FFFF
+        // clears the shift register to its initial state
+        if (val & 0x80 != 0) {
+            self.shift = 0; // reset shift register
+            self.count = 0;
+            // write Control with (Control OR $0C): $0C sets both PP bits, ie mode 3
+            self.control.prg_mode = 3;
+            return;
+        }
+        self.shift |= (val & 1) << self.count;
+
+        // on the fifth write, MMC1 copies bit 0 and the shift register contents into an
+        // internal register selected by bits 14 and 13 of the address, and then it clears
+        // the shift register.
+        self.count += 1;
+
+        if (self.count < 5) return; // not fifth write yet
+
+        // the address picks the register
+        switch (@as(u2, @truncate(addr >> 13))) {
+            0 => self.control = @bitCast(@as(u5, @truncate(self.shift))),
+            1 => self.chr_bank_0 = self.shift,
+            2 => self.chr_bank_1 = self.shift,
+            3 => self.prg_bank = self.shift & 0x0F,
+        }
+        self.shift = 0;
+        self.count = 0;
+    }
+
+    pub fn chrRead(self: MMC1, cart: *const Cartridge, addr: u13) u8 {
+        return cart.chr_rom[self.chrIndex(cart, addr)];
+    }
+
+    pub fn chrWrite(self: *MMC1, cart: *Cartridge, addr: u13, val: u8) void {
+        cart.chr_rom[self.chrIndex(cart, addr)] = val;
+    }
+
+    fn chrIndex(self: MMC1, cart: *const Cartridge, addr: u13) usize {
+        // MMC1 splits the address space into two 4KB windows, and decides which 4KB chunk
+        // of chr_rom appears in each one.
+        //
+        // First, identify which window the address is in.
+        // $0000-$0FFF -> window 0
+        // $1000-$1FFF -> window 1
+        //
+        // Dividing by the window size gives 0 or 1. This is the same as addr >> 12: bit 12
+        // is the first bit above the 12 offset bits.
+        const window: u8 = @intCast(addr / chr_bank_size);
+
+        // Which bank is in that window? This is set by the C bit of Control
+        var bank: u8 = 0;
+        if (self.control.chr_bank_mode) {
+            // 4kb mode: each window has its own register
+            switch (window) {
+                0 => bank = self.chr_bank_0,
+                else => bank = self.chr_bank_1,
+            }
+        } else {
+            // 8kb mode: chr_bank_0 with low bit ignored, window picks which half
+            bank = (self.chr_bank_0 & 0x1E) + window;
+        }
+
+        // Offset inside the 4KB window (low 12 bits).
+        const offset: usize = addr & chr_offset_mask;
+        const num_banks = cart.chr_rom.len / chr_bank_size;
+        return (bank % num_banks) * chr_bank_size + offset;
+    }
+};
 
 // https://www.nesdev.org/wiki/UxROM
 //
@@ -164,10 +341,12 @@ pub const Mapper = union(enum) {
     nrom: NROM,
     uxrom: UxROM,
     cnrom: CNROM,
+    mmc1: MMC1,
 
     pub fn init(mapper_number: u8) !Mapper {
         return switch (mapper_number) {
             0 => .{ .nrom = .{} },
+            1 => .{ .mmc1 = .{} },
             2 => .{ .uxrom = .{} },
             3 => .{ .cnrom = .{} },
             else => error.UnsupportedMapper,

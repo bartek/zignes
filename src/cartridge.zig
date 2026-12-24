@@ -99,6 +99,8 @@ pub const Cartridge = struct {
     chr_rom: []u8,
     mapper: Mapper,
 
+    prg_ram: [8 * 1024]u8 = [_]u8{0} ** (8 * 1024),
+
     pub fn loadFromFile(allocator: Allocator, io: std.Io, path: []const u8) !Cartridge {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 * 1024 * 1024));
         defer allocator.free(bytes);

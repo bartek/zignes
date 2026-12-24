@@ -82,7 +82,7 @@ pub const NESBus = struct {
             0x4017 => 0, // TODO controller 2
             0x4018...0x401F => 0, // TODO: APU & I/O cont.
             0x4020...0x5FFF => 0, // TODO: Cartridge expansion ROM
-            0x6000...0x7FFF => 0, // TODO: SRAM (battery-backed)
+            0x6000...0x7FFF => self.cart.prg_ram[addr - 0x6000],
             0x8000...0xFFFF => {
                 return self.cart.cpuRead(addr);
             },
@@ -117,7 +117,7 @@ pub const NESBus = struct {
             },
             0x4018...0x401F => {}, // TODO: APU & I/O cont.
             0x4020...0x5FFF => {}, // TODO: Cartridge expansion ROM
-            0x6000...0x7FFF => {}, // TODO: SRAM (battery-backed)
+            0x6000...0x7FFF => self.cart.prg_ram[addr - 0x6000] = data,
             0x8000...0xFFFF => self.cart.cpuWrite(addr, data),
         }
     }
