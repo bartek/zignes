@@ -7,6 +7,7 @@ const NES = @import("nes.zig").NES;
 const FrameBuffer = @import("framebuffer.zig").FrameBuffer;
 const Screen = @import("screen.zig").Screen;
 const Button = @import("controller.zig").Button;
+const Gamepad = @import("gamepad.zig").Gamepad;
 const timing = @import("timing.zig");
 const c = @cImport({
     // SDL_cpuinfo.h pulls in arm_neon.h, which zig 0.16's translate-c
@@ -87,6 +88,11 @@ pub fn main(init: std.process.Init) !void {
     if (audio_dev == 0) return error.SDLAudioOpen;
     defer c.SDL_CloseAudioDevice(audio_dev);
 
+    // Optional gamepad. If initialized successfully, sits beside the keyboard - both
+    // work.
+    var gamepad = Gamepad.init();
+    defer gamepad.deinit();
+
     c.SDL_PauseAudioDevice(audio_dev, 0); // devices start paused, 0 = play
 
     var fb: FrameBuffer = .{};
@@ -129,6 +135,22 @@ pub fn main(init: std.process.Init) !void {
                         nes.controller.setButton(button, false);
                     }
                 },
+
+                // Watch gamepad additions
+                c.SDL_CONTROLLERDEVICEADDED => gamepad.open(event.cdevice.which),
+                c.SDL_CONTROLLERDEVICEREMOVED => gamepad.remove(&nes.controller, event.cdevice.which),
+                c.SDL_CONTROLLERBUTTONDOWN, c.SDL_CONTROLLERBUTTONUP => gamepad.onButton(
+                    &nes.controller,
+                    event.cbutton.which,
+                    event.cbutton.button,
+                    event.type == c.SDL_CONTROLLERBUTTONDOWN,
+                ),
+                c.SDL_CONTROLLERAXISMOTION => gamepad.onAxis(
+                    &nes.controller,
+                    event.caxis.which,
+                    event.caxis.axis,
+                    event.caxis.value,
+                ),
                 else => {},
             }
         }

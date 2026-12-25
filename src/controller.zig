@@ -2,6 +2,7 @@ const std = @import("std");
 const Atomic = std.atomic;
 
 pub const Button = enum(u3) { A, B, Select, Start, Up, Down, Left, Right };
+pub const all_buttons = [_]Button{ .A, .B, .Select, .Start, .Up, .Down, .Left, .Right };
 
 // Controller has 8 buttons in fixed order. Games read them by writing 1 then 0 to $4016
 // (the "strobe"). Buttons in order:
