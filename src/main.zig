@@ -9,12 +9,7 @@ const Screen = @import("screen.zig").Screen;
 const Button = @import("controller.zig").Button;
 const Gamepad = @import("gamepad.zig").Gamepad;
 const timing = @import("timing.zig");
-const c = @cImport({
-    // SDL_cpuinfo.h pulls in arm_neon.h, which zig 0.16's translate-c
-    // can't parse (missing __mfp8 builtin). Disable until upstream fixes it.
-    @cDefine("SDL_DISABLE_ARM_NEON_H", "1");
-    @cInclude("SDL2/SDL.h");
-});
+const c = @import("c");
 const sample_rate = @import("apu.zig").sample_rate;
 
 // run_thread is the emulator thread.

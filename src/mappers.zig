@@ -372,7 +372,7 @@ fn fillBanks(buf: []u8, bank_size: usize) void {
 // CNROM has one register, this plays a role in bank selection. When the CPU writes to
 // $8000-$FFFF, the value is the number of the bank
 test "CNROM write to $8000-$FFFF" {
-    var prg = [_]u8{0} ** (32 * 1024);
+    var prg: [32 * 1024]u8 = @splat(0);
     var chr: [32 * 1024]u8 = undefined;
     fillBanks(&chr, 8 * 1024);
 

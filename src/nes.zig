@@ -17,7 +17,7 @@ pub const NES = struct {
     apu: APU = .{},
     controller: Controller = .{},
     bus: Bus,
-    ram: [0x800]u8 = .{0} ** 0x800,
+    ram: [0x800]u8 = @splat(0),
 
     pub fn loadROMFromFile(self: *NES, allocator: Allocator, io: std.Io, file_path: []const u8) !void {
         self.cart = try Cartridge.loadFromFile(allocator, io, file_path);
@@ -30,7 +30,7 @@ pub const NES = struct {
     }
 
     fn initAfterCart(self: *NES) void {
-        self.ram = .{0} ** 0x800;
+        self.ram = @splat(0);
         self.apu = .{};
         self.controller = .{};
         self.ppu = .{ .cart = &self.cart };

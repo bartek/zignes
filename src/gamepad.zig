@@ -3,14 +3,10 @@ const controller_mod = @import("controller.zig");
 const Button = controller_mod.Button;
 const Controller = controller_mod.Controller;
 const all_buttons = controller_mod.all_buttons;
-const c = @cImport({
-    // See main.zig: work around zig 0.16 translate-c choking on arm_neon.h.
-    @cDefine("SDL_DISABLE_ARM_NEON_H", "1");
-    @cInclude("SDL2/SDL.h");
-});
+const c = @import("c");
 
-// Each @cImport produces its own distinct types, so the public API below only
-// takes plain integers pulled out of SDL events (no SDL types cross the boundary).
+// The public API below only takes plain integers pulled out of SDL events (no SDL
+// types cross the boundary).
 
 // Gamepad drives NES controller 1. Only one pad/player is currently supported in the
 // emulator.

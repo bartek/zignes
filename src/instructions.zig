@@ -113,7 +113,7 @@ pub const Instruction = struct { Op, AddressMode, u8 };
 // makeLookupTable creates the lookup table for all possible instructions.
 fn makeLookupTable() [256]?Instruction {
     comptime { // guarantee table will be evaluated at compile-time.
-        var instr_lookup_table: [256]?Instruction = .{null} ** 256;
+        var instr_lookup_table: [256]?Instruction = @splat(null);
 
         // AND
         instr_lookup_table[0x29] = .{ Op.AND, AddressMode.Immediate, 2 };

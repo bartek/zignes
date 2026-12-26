@@ -67,7 +67,7 @@ pub const PPU = struct {
     ppu_status: PPUStatus = .{}, // $2002 read
 
     // PPU Memory
-    vram: [2048]u8 = [_]u8{0} ** 2048, // 2KB internal VRAM
+    vram: [2048]u8 = @splat(0), // 2KB internal VRAM
     // 32 bytes of palette RAM. First 16 for backgrounds, last 16 for sprites.
     // These 16 background bytes are four groups of four:
     //
@@ -85,8 +85,8 @@ pub const PPU = struct {
     // So, to get the right slot, we do array indexing:
     //
     // slot = palette_index * 4 + color_val (*4 because each palette is 4 entries wide)
-    palette: [32]u8 = [_]u8{0} ** 32,
-    oam: [256]u8 = [_]u8{0} ** 256,
+    palette: [32]u8 = @splat(0),
+    oam: [256]u8 = @splat(0),
 
     // Loopy registers. These render the background and support scrolling
     v: VramAddr = .{}, // $2006 write
@@ -101,7 +101,7 @@ pub const PPU = struct {
     cart: *Cartridge,
 
     // Tracking background CHR pattern bits
-    bg_opaque: [256 * 240]bool = [_]bool{false} ** (256 * 240),
+    bg_opaque: [256 * 240]bool = @splat(false),
 
     cycle: u16 = 0,
     scanline: u16 = 0,
@@ -112,7 +112,7 @@ pub const PPU = struct {
     frame: u64 = 0, // incremented at the start of every vblank
     // Ring buffer of recent register writes. Newest entry is at
     // (reg_write_count - 1) % reg_write_log_len
-    reg_write_log: [reg_write_log_len]RegWrite = [_]RegWrite{.{}} ** reg_write_log_len,
+    reg_write_log: [reg_write_log_len]RegWrite = @splat(.{}),
     reg_write_count: usize = 0,
 
     // logRegWrite records a register write, with where the PPU was when it happened.

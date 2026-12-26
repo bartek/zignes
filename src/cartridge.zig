@@ -79,7 +79,7 @@ pub const Header = extern struct {
     prg_ram_size: u8 = 0,
 
     // Bytes 9-15: unused padding to fill out the 16-byte iNES header
-    _padding: [7]u8 = [_]u8{0} ** 7,
+    _padding: [7]u8 = @splat(0),
 
     comptime {
         assert(@sizeOf(Header) == 16);
@@ -99,7 +99,7 @@ pub const Cartridge = struct {
     chr_rom: []u8,
     mapper: Mapper,
 
-    prg_ram: [8 * 1024]u8 = [_]u8{0} ** (8 * 1024),
+    prg_ram: [8 * 1024]u8 = @splat(0),
 
     pub fn loadFromFile(allocator: Allocator, io: std.Io, path: []const u8) !Cartridge {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 * 1024 * 1024));
@@ -110,7 +110,7 @@ pub const Cartridge = struct {
     pub fn load(allocator: Allocator, bytes: []const u8) !Cartridge {
         if (bytes.len < @sizeOf(Header)) return error.RomTooSmall;
 
-        const header: Header = @bitCast(bytes[0..@sizeOf(Header)].*);
+        const header = std.mem.bytesToValue(Header, bytes[0..@sizeOf(Header)]);
         if (!header.isValid()) return error.InvalidHeader;
 
         var offset: usize = @sizeOf(Header);

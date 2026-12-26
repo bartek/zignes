@@ -11,6 +11,14 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    // C headers (SDL2, SDL2_ttf) exposed to Zig code as @import("c").
+    const c_translate = b.addTranslateC(.{
+        .root_source_file = b.path("src/c.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    exe_mod.addImport("c", c_translate.createModule());
+    exe_mod.linkSystemLibrary("SDL2", .{});
     exe_mod.linkSystemLibrary("SDL2_ttf", .{});
     exe_mod.link_libc = true;
 

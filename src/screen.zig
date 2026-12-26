@@ -1,9 +1,5 @@
 const std = @import("std");
-const c = @cImport({
-    @cDefine("SDL_DISABLE_ARM_NEON_H", "1");
-    @cInclude("SDL2/SDL.h");
-    @cInclude("SDL2/SDL_ttf.h");
-});
+const c = @import("c");
 
 const NES = @import("nes.zig").NES;
 const FrameBuffer = @import("framebuffer.zig").FrameBuffer;
