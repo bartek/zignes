@@ -19,7 +19,7 @@ pub const Controller = struct {
         // Button.B      → @intFromEnum = 1 → 1 << 1 = 0b00000010
         // Button.Start  → @intFromEnum = 3 → 1 << 3 = 0b00001000
         // Button.Right  → @intFromEnum = 7 → 1 << 7 = 0b10000000
-        const mask: u8 = @as(u8, 1) << @intFromEnum(button);
+        const mask: u8 = @as(u8, 1) << @backingInt(button);
 
         const current = self.button_state.load(.monotonic);
         // Depending on current button state we do one of:
